@@ -1,0 +1,13 @@
+[package]
+name = "osprey_flir"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The camera behind the MV-22B's FLIR page, loaded by Scripts/Hooks/OspreyFlir.lua"
+
+[lib]
+name = "OspreyFlir"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+debug = "line-tables-only"
