@@ -53,7 +53,7 @@ It only reads from the DCS folder. If a step fails, `out\` is left as it was.
 
 ## Install
 
-Build the add-on first, install Cypher's MV-22B, and **close DCS**. Then use one of the two methods below,
+Build the add-on first or grab it from the [Releases](https://github.com/quinchs/mv22-flir-addon/releases), install Cypher's MV-22B, and **close DCS**. Then use one of the two methods below,
 not both.
 
 The add-on goes in `Saved Games\DCS`, not in the DCS install folder. It adds seven files and replaces
