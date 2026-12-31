@@ -10,7 +10,10 @@ if (-not (Test-Path "$bin\edCore.dll")) { throw "No DCS at $Dcs. Pass its folder
 function Invoke-Step([string]$Name, [scriptblock]$Step) {
     Write-Host "== $Name"
     & $Step
-    if ($LASTEXITCODE -ne 0) { throw "$Name failed. out\ is unchanged." }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "`nBuild stopped at: $Name. Nothing in out\ was changed." -ForegroundColor Red
+        exit 1
+    }
 }
 
 $oldBin = $env:DCS_BIN

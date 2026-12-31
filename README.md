@@ -121,10 +121,10 @@ If your mod manager can't delete `OspreyFlir.dll`, DCS is still running. Close i
 Run the build again. Its first step compares the add-on with your updated DCS files:
 
 - **Everything passes:** reinstall from `out\`.
-- **Only `build of ...` lines fail:** the parts the add-on uses haven't moved. Put the lines it prints
-  into `BUILDS` in `src/camera/src/dcs.rs`, then build and reinstall.
-- **Anything else fails:** DCS changed something the add-on relies on, and the code needs updating. Don't
-  just add the new build to the list, because that could crash DCS.
+- **"This DCS version isn't on the add-on's list yet":** the parts the add-on uses haven't moved. Add the
+  lines it prints to `BUILDS` in `src/camera/src/dcs.rs`, then build and reinstall.
+- **"DCS has changed something the add-on depends on":** the code needs updating first. The message names
+  what no longer matches. Don't just add the new version to the list, because that could crash DCS.
 
 ## Licence
 

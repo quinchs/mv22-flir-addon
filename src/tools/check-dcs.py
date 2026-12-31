@@ -12,13 +12,80 @@ BIN = Path(sys.argv[1])
 SRC = Path(__file__).resolve().parent.parent / "camera" / "src"
 
 MD = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
-failures = 0
+passed = 0
+new_builds = []
+failed = []
 
 
-def check(name, ok, detail=""):
-    global failures
-    failures += not ok
-    print(f"{'PASS' if ok else 'FAIL'}  {name}{'  ' + str(detail) if detail and not ok else ''}")
+def check(name, ok, detail="", label="Found in DCS"):
+    global passed
+    if ok:
+        passed += 1
+        return
+    failed.append(name)
+    print(f"FAIL  {name}")
+    if detail != "":
+        print(f"      {label}:")
+        print("\n".join(f"        {line}" for line in str(detail).splitlines()))
+
+
+def constants_in(name):
+    for file, values in (("dcs.rs", const), ("registry.rs", core_const)):
+        for word in re.findall(r"\w+", name):
+            if word in values:
+                yield f"{word} is {values[word]:#x} in src\\camera\\src\\{file}"
+
+
+def finish():
+    if not failed and not new_builds:
+        print(f"All {passed} checks passed.")
+        sys.exit(0)
+    if failed:
+        print(f"""
+DCS HAS CHANGED SOMETHING THE ADD-ON DEPENDS ON
+
+{len(failed)} failed, {passed} passed. The add-on's code has to be updated before it can work with this DCS.
+
+What no longer matches:""")
+        for name in failed:
+            print(f"  - {name}")
+            for line in constants_in(name):
+                print(f"      {line}")
+        print("""
+What to do:
+  1. Correct each one in the file named. The details above show what DCS has now: sometimes the new
+     value itself, otherwise the DCS code to read it from.
+  2. Run the build again, until only new DCS files are reported.""")
+        if new_builds:
+            print("""
+The DCS files are new too. Don't add them to BUILDS yet: that turns the add-on on, and with wrong
+values it can crash DCS.""")
+    else:
+        print(f"""
+THIS DCS VERSION ISN'T ON THE ADD-ON'S LIST YET
+
+This is normal after a DCS update. The add-on only runs on DCS files it knows, and {len(new_builds)} of them changed.
+The other {passed} checks passed: everything the add-on uses in DCS is still where it expects it.
+
+What to do:
+  1. Open src\\camera\\src\\dcs.rs and find the list called BUILDS, near the top.
+  2. Add {"this line" if len(new_builds) == 1 else "these lines"} to it:
+""")
+        for line in new_builds:
+            print(f"    {line}")
+        print("""
+     Lines for older DCS versions can stay. The add-on then works on those too.
+  3. Run the build again.""")
+    sys.exit(1)
+
+
+def stopped(kind, error, trace):
+    sys.__excepthook__(kind, error, trace)
+    failed.append(f"the check couldn't finish: {kind.__name__}: {error}")
+    try:
+        finish()
+    except SystemExit:
+        pass
 
 
 class Dll:
@@ -62,24 +129,32 @@ registry = (SRC / "registry.rs").read_text(encoding="utf8") if (SRC / "registry.
 core_const = {n: int(v, 0) for n, v in re.findall(r"const (\w+): usize = (\w+);", registry)}
 core_export = dict(re.findall(r'const (\w+): &CStr\s*=\s*c"([^"]+)";', registry))
 
+sys.excepthook = stopped
 cockpit, visual, graphics, core = (Dll(n) for n in ("CockpitBase.dll", "Visualizer.dll", "GraphicsVista.dll", "edCore.dll"))
 
 builds = [(n, int(t, 16), int(s, 16)) for n, t, s in re.findall(r'\("(\w+\.dll)", (0x\w+), (0x\w+)\)', source)]
 for name, dll in (("CockpitBase.dll", cockpit), ("Visualizer.dll", visual), ("GraphicsVista.dll", graphics),
                   ("edCore.dll", core)):
-    line = f'("{name}", 0x{dll.build[0]:08X}, 0x{dll.build[1]:X}),'
-    check(f"build of {name}", (name, *dll.build) in builds, f"add {line}")
+    if (name, *dll.build) in builds:
+        passed += 1
+    else:
+        new_builds.append(f'("{name}", 0x{dll.build[0]:08X}, 0x{dll.build[1]:X}),')
 
 missing = [n for n in export.values() if n not in cockpit.exports]
-check(f"{len(export)} CockpitBase exports", export and not missing, missing)
+check(f"{len(export)} CockpitBase exports", export and not missing, "\n".join(missing), "Missing from DCS")
 missing = [n for n in core_export.values() if n not in core.exports]
-check(f"{len(core_export)} edCore exports", core_export and not missing, missing)
-if any(n not in cockpit.exports for n in export.values()):
-    sys.exit("stopped: the checks below need those exports")
+check(f"{len(core_export)} edCore exports", core_export and not missing, "\n".join(missing), "Missing from DCS")
+if failed:
+    finish()  # the checks below need those exports
 
 
 def at(name):
     return cockpit.exports[export[name]]
+
+
+def check_slot(name, slot, table, count, functions):
+    found = [hex(8 * n) for n in range(count) if cockpit.pointer(table + 8 * n) in functions]
+    check(name, hex(const[slot]) in found, f"{slot} should be {' or '.join(found)}" if found else "not in the table")
 
 
 table = at("INDICATOR_TABLE")
@@ -87,17 +162,17 @@ count = next(n for n in range(200) if not cockpit.is_code(cockpit.pointer(table 
 check("INDICATOR_SLOTS", count == const["INDICATOR_SLOTS"], count)
 for slot, name in (("SLOT_INITIALIZE", "INITIALIZE"), ("SLOT_DRAW_TO_TARGET", "DRAW_TO_TARGET"),
                    ("SLOT_CONTROL", "CONTROL"), ("SLOT_GET_CAMERA", "GET_CAMERA")):
-    check(slot, cockpit.pointer(table + const[slot]) == at(name))
+    check_slot(slot, slot, table, count, [at(name)])
 # control, the condition and the settings are stubs shared with other functions in the base, so a
 # class that has its own shows which slot is which.
 gun = cockpit.exports["??_7ccK14GunSight@cockpit@@6BccContextRelatedObject@1@@"]
-check("SLOT_CONTROL by ccK14GunSight", cockpit.pointer(gun + const["SLOT_CONTROL"])
-      == cockpit.exports["?control@ccK14GunSight@cockpit@@UEAAXXZ"])
+check_slot("SLOT_CONTROL by ccK14GunSight", "SLOT_CONTROL", gun, count,
+           [cockpit.exports["?control@ccK14GunSight@cockpit@@UEAAXXZ"]])
 board = cockpit.exports["??_7ccKneeboard@cockpit@@6BccContextRelatedObject@1@@"]
 for slot, start in (("SLOT_GET_CONDITION", "?get_screen_condition@ccKneeboard@"),
                     ("SLOT_GET_SCREEN_PARAMS", "?get_screen_params@ccKneeboard@")):
     own = [a for n, a in cockpit.exports.items() if n.startswith(start)]
-    check(f"{slot} by ccKneeboard", cockpit.pointer(board + const[slot]) in own, own)
+    check_slot(f"{slot} by ccKneeboard", slot, board, count, own)
 code = cockpit.function(cockpit.pointer(table + const["SLOT_DELETING_DTOR"]))
 check("SLOT_DELETING_DTOR and SIZEOF_INDICATOR",
       f"mov edx, {const['SIZEOF_INDICATOR']:#x}\n" in code and f"@{at('INDICATOR_DTOR'):#x}" in code, code)
@@ -119,7 +194,7 @@ count = next(n for n in range(200) if not cockpit.is_code(cockpit.pointer(table 
 check("PLATFORM_SLOTS", count == const["PLATFORM_SLOTS"], count)
 for slot, name in (("PLATFORM_SLOT_FILL_CAMERA", "PLATFORM_FILL_CAMERA"), ("PLATFORM_SLOT_SET_MOUNT", "PLATFORM_SET_MOUNT"),
                    ("PLATFORM_SLOT_SET_CARRIER", "PLATFORM_SET_CARRIER")):
-    check(slot, cockpit.pointer(table + const[slot]) == at(name))
+    check_slot(slot, slot, table, count, [at(name)])
 # The rangefinder is built as a platform with its next part straight after.
 code = cockpit.code(cockpit.exports["??0avRangefinder@cockpit@@QEAA@XZ"], 0x30)
 size = re.search(rf"call {at('PLATFORM_CTOR'):#x}\nnop \nlea rcx, \[rdi \+ (0x[0-9a-f]+)\]", code)
@@ -175,5 +250,4 @@ if registry:
     holds = struct.pack("<Q", core.base + make) in core.pe.get_memory_mapped_image()
     check("MANAGER_CREATE_INSTANCE", holds and f"call qword ptr [rax + {slot:#x}]" in code, code)
 
-print(f"\n{failures} failed" if failures else "\nAll passed.")
-sys.exit(1 if failures else 0)
+finish()
